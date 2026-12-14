@@ -19,11 +19,27 @@ def _on_gfx950() -> bool:
 # The MXFP4 indexer kernels use gfx950-only scaled MFMA instructions.
 pytestmark = pytest.mark.skipif(not _on_gfx950(), reason="needs gfx950 (MI350/MI355)")
 
-# TODO: drop once AITER's row-group FP4 MQA logits kernel accepts physical page
-# strides. score_paged reads the index cache in place, whose pages pitch 4352
-# bytes (payload + scales), but flydsl_pa_mqa_logits_fp4_rowgroup asserts
-# contiguous pages in every AITER release so far (v0.1.29 included).
+
+def _rowgroup_accepts_page_strides() -> bool:
+    """ROCm/aiter#8177 added kv_page_stride to the row-group FP4 MQA logits
+    kernel; older AITER asserts contiguous pages."""
+    try:
+        import inspect
+
+        from aiter.ops.flydsl.kernels.mqa_logits.pa_mqa_logits_fp4_rowgroup import (
+            compile_pa_mqa_logits_fp4_rowgroup,
+        )
+    except ImportError:
+        return False
+    params = inspect.signature(compile_pa_mqa_logits_fp4_rowgroup).parameters
+    return "kv_page_stride" in params
+
+
+# TODO: drop once the minimum AITER has ROCm/aiter#8177. score_paged reads the
+# index cache in place, whose pages pitch 4352 bytes (payload + scales), but
+# flydsl_pa_mqa_logits_fp4_rowgroup asserts contiguous pages before it.
 _needs_strided_rowgroup = pytest.mark.xfail(
+    _on_gfx950() and not _rowgroup_accepts_page_strides(),
     raises=AssertionError,
     strict=True,
     reason="AITER row-group FP4 MQA logits needs contiguous pages",
